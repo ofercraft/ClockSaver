@@ -58,20 +58,30 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.PaintingStyle.Companion.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.googlefonts.Font
 import androidx.compose.ui.text.googlefonts.GoogleFont
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.ColorUtils
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -96,6 +106,7 @@ object Prefs {
     val TILT_ANIMATED = booleanPreferencesKey("tilt_animated")   //breathing animation
     val ANIM_INTENSITY = intPreferencesKey("anim_intensity") // percent 0..200, default 100
     val ANIM_SPEED     = intPreferencesKey("anim_speed")     // percent 50..300, default 100
+    val SCALE_PERCENT = intPreferencesKey("scale_percent")
 }
 
 data class FontOption(
@@ -311,6 +322,11 @@ enum class RotationMode(val id: Int) { Auto(0), Portrait(1), Landscape(2);
 fun ClockScreensaver() {
     val ctx = LocalContext.current
 
+    val scalePercent by ctx.dataStore.data.map { it[Prefs.SCALE_PERCENT] ?: 100 }
+        .collectAsState(initial = 100)
+    val userScale = (scalePercent.coerceIn(0, 100)) / 100f
+
+
     val style by ctx.dataStore.data.map { ClockStyle.from(it[Prefs.STYLE] ?: 0) }
         .collectAsState(initial = ClockStyle.Digital)
 
@@ -391,19 +407,20 @@ fun ClockScreensaver() {
                         rotateChars = rotateChars,
                         tiltAnimated = tiltAnimated,
                         intensityPercent = animIntensity,
-                        speedPercent = animSpeed
+                        speedPercent = animSpeed,
+                        userScale = userScale
                     )
                     ClockStyle.Analog  -> AnalogClock(time, scheme)
                 }
-                Spacer(
-                    Modifier
-                        .matchParentSize()
-                        .background(Color.Transparent)
-                        .clickable {
-                            val next = if (style == ClockStyle.Digital) ClockStyle.Analog else ClockStyle.Digital
-                            scope.launch { ctx.dataStore.edit { it[Prefs.STYLE] = next.id } }
-                        }
-                )
+//                Spacer(
+//                    Modifier
+//                        .matchParentSize()
+//                        .background(Color.Transparent)
+//                        .clickable {
+//                            val next = if (style == ClockStyle.Digital) ClockStyle.Analog else ClockStyle.Digital
+//                            scope.launch { ctx.dataStore.edit { it[Prefs.STYLE] = next.id } }
+//                        }
+//                )
             }
         }.map { it.measure(childConstraints) }
 
@@ -427,8 +444,8 @@ fun ClockScreensaver() {
                 val top  = cy - p.height / 2
                 p.placeWithLayer(left, top) {
                     rotationZ = rotation
-                    scaleX = scale
-                    scaleY = scale
+                    scaleX = scale * userScale
+                    scaleY = scale * userScale
                     transformOrigin = TransformOrigin.Center
                 }
             }
@@ -449,37 +466,68 @@ fun DigitalClock(
     rotateChars: Boolean,
     tiltAnimated: Boolean,
     intensityPercent: Int,
-    speedPercent: Int
+    speedPercent: Int,
+    userScale: Float
 ) {
     val pattern = if (showSeconds) "HH:mm:ss" else "HH:mm"
     val display = time.format(DateTimeFormatter.ofPattern(pattern))
     val intensityScale = intensityPercent.coerceIn(0, 200) / 100f
     val speedScale = speedPercent.coerceIn(50, 300) / 100f
 
-    val baseTiltDeg = BASE_TILT_DEG * intensityScale               // scales static tilt
-    val waveAmpDeg  = WAVE_AMPLITUDE_DEG * intensityScale          // scales wave amplitude
-    val periodMs    = (WAVE_PERIOD_MS / speedScale).toInt().coerceIn(400, 60000) // faster = shorter period
+    val baseTiltDeg = BASE_TILT_DEG * intensityScale
+    val waveAmpDeg  = WAVE_AMPLITUDE_DEG * intensityScale
+    val periodMs    = (WAVE_PERIOD_MS / speedScale).toInt().coerceIn(400, 60000)
 
-    // Fast path: single Text when no special effects
+    // --- simple path: one BasicText, centered, no forced width ---
     if (!multicolor && !rotateChars) {
-        Text(
-            text = display,
-            fontSize = sizeSp.coerceIn(16, 300).sp,
-            fontWeight = FontWeight(weight.coerceIn(100, 900)),
-            fontFamily = fontFamily,
-            color = scheme.primary,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+//                BasicText(
+//                    text = display,
+//                    style = TextStyle(
+//                        fontFamily = fontFamily,
+//                        fontWeight = FontWeight(weight.coerceIn(100, 900)),
+//                        fontSize = sizeSp.coerceIn(16, 1000).sp,
+//                        platformStyle = PlatformTextStyle(includeFontPadding = true),
+//                        color = scheme.primary,
+//                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+//                    ),
+//                    maxLines = 1,
+//                    overflow = TextOverflow.Clip,
+//                    autoSize = TextAutoSize.StepBased(
+//                        minFontSize = 8.sp,
+//                        maxFontSize = 2000.sp,
+//                        stepSize = 1.sp
+//                    ),
+//
+//                    modifier = Modifier.fillMaxWidth()
+//                )
+
+                Text(
+                    text = display,
+                    style = TextStyle(
+                        fontFamily = fontFamily,
+                        color = scheme.primary,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        textAlign = TextAlign.Center,
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                    autoSize = TextAutoSize.StepBased(
+                        minFontSize = 8.sp,
+                        maxFontSize = 2000.sp,
+                        stepSize = 1.sp
+                    ),
+                    overflow = TextOverflow.Clip,
+                )
+            }
+        }
         return
     }
 
-    // Build per-character colors derived from the chosen Text color
+    // --- per-char path: compute one fitted size, keep the row intrinsic & centered ---
     val palette = derivedPalette(scheme.primary, display.length)
 
-    // phase only used if animation is on
     val tiltTransition = if (tiltAnimated) rememberInfiniteTransition(label = "tilt") else null
     val phase by (tiltTransition?.animateFloat(
         initialValue = 0f,
@@ -488,46 +536,74 @@ fun DigitalClock(
         label = "phase"
     ) ?: remember { mutableStateOf(0f) })
 
-    Row(modifier = Modifier.padding(horizontal = 16.dp)) {
-        var logicalIndex = 0 // counts only non-colon chars for strict alternation
+    // spacing between characters (0.dp = max width usage)
+    val interCharPadding = 0.dp
 
-        display.forEachIndexed { idx, ch ->
-            val isColon = ch == ':'
-            val color = if (multicolor) palette[idx % palette.size] else scheme.primary
+    BoxWithConstraints(
+        Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        val density = LocalDensity.current
+        val maxWpx = with(density) { maxWidth.toPx().toInt().coerceAtLeast(1) }
+        val maxHpx = with(density) { maxHeight.toPx().toInt().coerceAtLeast(1) }
+        val extraBetweenCharsPx = with(density) { interCharPadding.toPx().toInt() } * (display.length - 1)
 
-            val staticTilt = if (rotateChars && !isColon) {
-                val sign = if (logicalIndex % 2 == 0) -1f else 1f
-                sign * baseTiltDeg
-            } else 0f
+        val fittedSp by rememberFittedSingleLineSize(
+            text = display,
+            maxWidthPx = maxWpx,
+            maxHeightPx = maxHpx,
+            fontFamily = fontFamily,
+            fontWeight = FontWeight(weight.coerceIn(100, 900)),
+            extraHorizontalPx = extraBetweenCharsPx
+        )
+        val isPortrait = maxHpx > maxWpx
 
-            val waveTilt = if (tiltAnimated && !isColon) {
-                (kotlin.math.sin(phase + logicalIndex * 0.7f) * waveAmpDeg).toFloat()
-            } else 0f
+        val baseSp = fittedSp
+        val adjustedSp = if (isPortrait) {
+            baseSp / display.length
+        } else {
+            baseSp
+        }
+        val finalSp = (adjustedSp * userScale)
+        Row( // intrinsic width; we center the whole row via the Box above
+            horizontalArrangement = Arrangement.Center
+        ) {
+            var logicalIndex = 0
+            display.forEachIndexed { idx, ch ->
+                val isColon = ch == ':'
+                val color = if (multicolor) palette[idx % palette.size] else scheme.primary
 
-            val rotation = staticTilt + waveTilt
-            if (!isColon) logicalIndex++
+                val staticTilt = if (rotateChars && !isColon) {
+                    val sign = if (logicalIndex % 2 == 0) -1f else 1f
+                    sign * baseTiltDeg
+                } else 0f
+                val waveTilt = if (tiltAnimated && !isColon) {
+                    (kotlin.math.sin(phase + logicalIndex * 0.7f) * waveAmpDeg).toFloat()
+                } else 0f
+                if (!isColon) logicalIndex++
 
-            Text(
-                text = ch.toString(),
-                fontSize = sizeSp.coerceIn(16, 300).sp,
-                fontWeight = FontWeight(weight.coerceIn(100, 900)),
-                fontFamily = fontFamily,
-                color = if (isColon) color.copy(alpha = 0.75f) else color,
-                maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
-                style = LocalTextStyle.current.copy(
-                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
-                ),
-                modifier = Modifier
-                    .alignByBaseline()
-                    .graphicsLayer {
-                        rotationZ = rotation
-                        transformOrigin = TransformOrigin(0.5f, 1f) // pivot near baseline
-                    }
-                    .padding(horizontal = 2.dp)
-            )
+                Text(
+                    text = ch.toString(),
+                    fontSize = finalSp,
+                    fontWeight = FontWeight(weight.coerceIn(100, 900)),
+                    fontFamily = fontFamily,
+                    color = if (isColon) color.copy(alpha = 0.75f) else color,
+                    maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
+                    style = LocalTextStyle.current.copy(
+                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    modifier = Modifier
+                        .alignByBaseline()
+                        .graphicsLayer {
+                            rotationZ = staticTilt + waveTilt
+                            transformOrigin = TransformOrigin(0.5f, 1f)
+                        }
+                )
+            }
         }
     }
 }
+
 
 
 
@@ -660,105 +736,51 @@ fun Int.toComposeColor(): Color {
     val b = (this and 0xFF) / 255f
     return Color(r, g, b, a)
 }
-
-
 @Composable
-fun EditPage(
-    activity: Activity,
-    appWidgetHost: AppWidgetHost,
-    appWidgetManager: AppWidgetManager,
-    widgetIds: SnapshotStateList<Int>
-) {
-    val ctx = LocalContext.current
-    val providers = remember {
-        // read once for simplicity; for live updates, hoist into state
-        appWidgetManager.getInstalledProviders()
-            .filter { info ->
-                try { ctx.packageManager.getApplicationInfo(info.provider.packageName, 0); true }
-                catch (_: Exception) { false }
-            }
-    }
+fun rememberFittedSingleLineSize(
+    text: String,
+    maxWidthPx: Int,
+    maxHeightPx: Int,
+    fontFamily: FontFamily,
+    fontWeight: FontWeight,
+    minSp: Float = 8f,
+    maxSp: Float = 1000f,
+    extraHorizontalPx: Int = 0
+): State<TextUnit> {
+    val measurer = rememberTextMeasurer()
+    val fitted = remember { mutableStateOf(minSp.sp) }
 
-    Scaffold(
-        floatingActionButton = {
-            Row {
-                ExtendedFloatingActionButton(
-                    text = { Text("Add Widget (Picker)") },
-                    icon = { Icon(Icons.Default.Add, null) },
-                    onClick = { (activity as SettingsActivity).startPickWidget() }
-                )
-                Spacer(Modifier.size(12.dp))
-                ExtendedFloatingActionButton(
-                    text = { Text("Add First Available") },
-                    icon = { Icon(Icons.Default.Add, null) },
-                    onClick = {
-                        if (providers.isNotEmpty()) {
-                            (activity as SettingsActivity).addProviderDirect(providers.first())
-                        }
-                    },
-                    // disable if none
-                )
-            }
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text("Your Widgets", style = MaterialTheme.typography.titleLarge)
+    LaunchedEffect(text, maxWidthPx, maxHeightPx, fontFamily, fontWeight, extraHorizontalPx) {
+        var lo = minSp
+        var hi = maxSp
+        var best = minSp
+        repeat(18) {
+            val mid = (lo + hi) / 2f
+            val layout = measurer.measure(
+                text = AnnotatedString(text),
+                style = TextStyle(
+                    fontSize = mid.sp,
+                    fontFamily = fontFamily,
+                    fontWeight = fontWeight,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false) // important
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Clip,
+                constraints = Constraints(maxWidth = maxWidthPx)
+            )
 
-            if (providers.isEmpty()) {
-                Text(
-                    "No widget providers installed on this device. " +
-                            "Install a widget app (e.g., Clock/Weather) or use a Pixel emulator with Play Store."
-                )
-            }
+            val totalW = layout.size.width + extraHorizontalPx
+            val textHeight = layout.size.height
+            val fits = totalW <= maxWidthPx && textHeight <= maxHeightPx
 
-            widgetIds.forEach { id ->
-                val info = appWidgetManager.getAppWidgetInfo(id)
-                if (info == null) {
-                    Text("Widget $id unavailable (provider missing).")
-                } else {
-                    val providerInstalled = remember(info.provider) {
-                        runCatching {
-                            ctx.packageManager.getApplicationInfo(info.provider.packageName, 0)
-                        }.isSuccess
-                    }
-                    if (!providerInstalled) {
-                        Text("Install ${info.provider.packageName} to use this widget.")
-                    } else {
-                        AndroidView(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(140.dp) // give them space; some configs need >120dp
-                                .border(1.dp, Color.Gray),
-                            factory = { hostCtx ->
-                                appWidgetHost.createView(hostCtx, id, info).apply {
-                                    setAppWidget(id, info)
-
-                                    viewTreeObserver.addOnGlobalLayoutListener {
-                                        val dm = resources.displayMetrics
-                                        fun pxToDp(px: Int) = (px / dm.density).toInt()
-                                        val measured = Bundle().apply {
-                                            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,  pxToDp(width))
-                                            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, pxToDp(height))
-                                            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH,  pxToDp(width))
-                                            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, pxToDp(height))
-                                            putInt(
-                                                AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY,
-                                                AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN
-                                            )
-                                        }
-                                        appWidgetManager.updateAppWidgetOptions(id, measured)
-                                    }
-                                }
-                            }
-                        )
-
-
-                    }
-                }
+            if (fits) {
+                best = mid
+                lo = mid + 0.5f
+            } else {
+                hi = mid - 0.5f
             }
         }
+        fitted.value = best.sp
     }
+    return fitted
 }

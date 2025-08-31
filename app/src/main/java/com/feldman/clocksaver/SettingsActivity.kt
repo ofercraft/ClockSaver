@@ -103,14 +103,7 @@ class SettingsActivity : ComponentActivity() {
         appWidgetHost.startListening()
         logInstalledProviders()
         setContent {
-            ClockSaverTheme {
-                SettingsRoot(
-                    activity = this,
-                    appWidgetHost = appWidgetHost,
-                    appWidgetManager = appWidgetManager,
-                    widgetIds = widgetIds
-                )
-            }
+            SettingsScreenOnlyPrefs()
         }
     }
 
@@ -336,59 +329,6 @@ class SettingsActivity : ComponentActivity() {
 }
 
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun ClockStylePicker(
-    style: ClockStyle,
-    onStyleChange: (ClockStyle) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(
-            ButtonGroupDefaults.ConnectedSpaceBetween
-        ),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ToggleButton(
-            checked = style == ClockStyle.Digital,
-            onCheckedChange = { if (it) onStyleChange(ClockStyle.Digital) },
-            shapes = ButtonGroupDefaults.connectedLeadingButtonShapes()
-        ) {
-            Icon(painterResource(R.drawable.ic_digital_clock), null)
-            Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
-            Text("Digital")
-        }
-
-        ToggleButton(
-            checked = style == ClockStyle.Analog,
-            onCheckedChange = { if (it) onStyleChange(ClockStyle.Analog) },
-            shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()
-        ) {
-            Icon(painterResource(R.drawable.ic_analog_clock), null)
-            Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
-            Text("Analog")
-        }
-    }
-}
-
-@Composable
-fun SettingsRoot(
-    activity: Activity,
-    appWidgetHost: AppWidgetHost,
-    appWidgetManager: AppWidgetManager,
-    widgetIds: SnapshotStateList<Int>
-) {
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
-
-    HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
-        when (page) {
-            0 -> SettingsScreenOnlyPrefs() // your big prefs screen, no FAB for widgets here
-            1 -> EditPage(activity, appWidgetHost, appWidgetManager, widgetIds) // ⬅️ show widgets here
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreenOnlyPrefs() {
@@ -421,6 +361,11 @@ fun SettingsScreenOnlyPrefs() {
     val animSpeed by ctx.dataStore.data
         .map { it[Prefs.ANIM_SPEED] ?: 100 }
         .collectAsState(initial = 100)
+
+    val scalePercent by ctx.dataStore.data.map { it[Prefs.SCALE_PERCENT] ?: 100 }
+        .collectAsState(initial = 100)
+    val userScale = (scalePercent.coerceIn(0, 100)) / 100f
+
     println(style)
     println(style)
     println(style)
@@ -531,23 +476,23 @@ fun SettingsScreenOnlyPrefs() {
             )
             Text(weightLabel(((weightSlider / 100f).toInt() * 100).coerceIn(100, 900)))
 
-            // Text size slider
-            SectionTitle("Text size")
-            var sizeSlider by remember { mutableStateOf(textSizeSp.toFloat()) }
-            LaunchedEffect(textSizeSp) { sizeSlider = textSizeSp.toFloat() }
+            // Scale slider
+            SectionTitle("Clock size")
+            var scaleSlider by remember { mutableStateOf(scalePercent.toFloat()) }
+            LaunchedEffect(scalePercent) { scaleSlider = scalePercent.toFloat() }
+
             Slider(
-                value = sizeSlider,
-                onValueChange = { sizeSlider = it.coerceIn(16f, 300f) },
-                valueRange = 16f..300f,
-                steps = 103, // whole-number steps (approx)
+                value = scaleSlider,
+                onValueChange = { scaleSlider = it.coerceIn(0f, 100f) },
+                valueRange = 0f..100f,
+                steps = 99,
                 onValueChangeFinished = {
-                    val snapped = sizeSlider.toInt().coerceIn(16, 300)
-                    sizeSlider = snapped.toFloat()
-                    scope.launch { ctx.dataStore.edit { it[Prefs.TEXT_SIZE_SP] = snapped } }
+                    val v = scaleSlider.toInt().coerceIn(0, 100)
+                    scaleSlider = v.toFloat()
+                    scope.launch { ctx.dataStore.edit { it[Prefs.SCALE_PERCENT] = v } }
                 }
             )
-            Text("${sizeSlider.toInt()} sp")
-
+            Text("${scaleSlider.toInt()}%")
             // Wireless-only
             SectionTitle("Charging condition")
             Row(
@@ -839,7 +784,6 @@ class PreviewActivity : ComponentActivity() {
             ClockSaverTheme {
                 Box(Modifier.fillMaxSize()) {
                     ClockScreensaver()
-
                     Box(
                         Modifier
                             .fillMaxSize()
